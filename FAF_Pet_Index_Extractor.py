@@ -429,10 +429,14 @@ def main():
 
         source, metadata = parse_api_response(data)
 
-    else:
-
+        else:
         source = Path(args.input).read_text(
-      pets = extract_pets(source)
+            encoding="utf-8"
+        )
+
+        metadata = {}
+
+    pets = extract_pets(source)
 
     validate_pets(pets, args.min_count)
 
