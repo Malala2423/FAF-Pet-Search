@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   test-fandom-api:
-    name: Retrieve Farm a Fish Pet Index
+    name: Retrieve and Build Pet Search
     runs-on: ubuntu-latest
 
     steps:
@@ -30,13 +30,73 @@ jobs:
             --output pets.json \
             --min-count 147
 
-      - name: Confirm extracted data
+      - name: Rebuild standalone search
+        shell: bash
         run: |
-          python -c "import json; d=json.load(open('pets.json')); print('Pet count:',len(d['pets'])); print('Wiki revision:',d['metadata'].get('revision_id'))"
+          python - <<'PY'
+          import json
+          import re
+          from pathlib import Path
 
-      - name: Save successful test results
+          data = json.loads(
+              Path("pets.json").read_text(encoding="utf-8")
+          )
+
+          pets = data["pets"]
+
+          if len(pets) < 147:
+              raise ValueError("Pet count below 147")
+
+          original = Path("index.html").read_text(
+              encoding="utf-8"
+          )
+
+          pattern = r"const PETS\s*=\s*\[.*?\];"
+
+          matches = re.findall(
+              pattern,
+              original,
+              flags=re.DOTALL
+          )
+
+          if len(matches) != 1:
+              raise ValueError(
+                  "Expected exactly one PETS database in index.html"
+              )
+
+          replacement = (
+              "const PETS="
+              + json.dumps(pets, ensure_ascii=False)
+                  .replace("</", "<\\/")
+              + ";"
+          )
+
+          updated = re.sub(
+              pattern,
+              lambda match: replacement,
+              original,
+              count=1,
+              flags=re.DOTALL
+          )
+
+          Path("index-updated.html").write_text(
+              updated,
+              encoding="utf-8"
+          )
+
+          print("SUCCESS: Search page rebuilt")
+          print("Pet count:", len(pets))
+          print(
+              "Wiki revision:",
+              data["metadata"].get("revision_id")
+          )
+          PY
+
+      - name: Save test results
         uses: actions/upload-artifact@v4
         with:
-          name: faf-pet-index-test
-          path: pets.json
+          name: faf-pet-search-test
+          path: |
+            pets.json
+            index-updated.html
           retention-days: 7
