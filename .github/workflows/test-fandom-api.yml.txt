@@ -1,0 +1,95 @@
+name: Test Fandom API Connection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  test-fandom-api:
+    name: Retrieve, Build and Publish Pet Search
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Get repository files
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check extractor syntax
+        run: python -m py_compile FAF_Pet_Index_Extractor.py
+
+      - name: Retrieve and validate Pet Index
+        run: |
+          python FAF_Pet_Index_Extractor.py \
+            --fetch \
+            --output pets.json \
+            --min-count 147
+
+      - name: Rebuild standalone search
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          data = json.loads(Path("pets.json").read_text(encoding="utf-8"))
+          pets = data["pets"]
+          if len(pets) < 147:
+              raise ValueError("Pet count below 147")
+
+          original = Path("index.html").read_text(encoding="utf-8")
+          pattern = r"const PETS\s*=\s*\[.*?\];"
+          matches = re.findall(pattern, original, flags=re.DOTALL)
+          if len(matches) != 1:
+              raise ValueError("Expected exactly one PETS database in index.html")
+
+          replacement = "const PETS=" + json.dumps(pets, ensure_ascii=False).replace("</", "<\/") + ";"
+          updated = re.sub(pattern, lambda match: replacement, original, count=1, flags=re.DOTALL)
+          Path("index-updated.html").write_text(updated, encoding="utf-8")
+          print("SUCCESS: Search page rebuilt")
+          print("Pet count:", len(pets))
+          print("Image URLs:", sum(bool(p.get("image_url")) for p in pets))
+          print("Wiki revision:", data["metadata"].get("revision_id"))
+          PY
+
+      - name: Save test results
+        uses: actions/upload-artifact@v4
+        with:
+          name: faf-pet-search-test
+          path: |
+            pets.json
+            index-updated.html
+          retention-days: 7
+
+      - name: Prepare published site
+        run: |
+          mkdir -p site
+          cp index-updated.html site/index.html
+          touch site/.nojekyll
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
