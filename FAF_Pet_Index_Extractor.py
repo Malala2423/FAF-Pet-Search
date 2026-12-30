@@ -432,19 +432,13 @@ def main():
     else:
 
         source = Path(args.input).read_text(
-            encoding="utf-8"
-        )
+      pets = extract_pets(source)
 
-        metadata = {}
+    validate_pets(pets, args.min_count)
 
-    pets = extract_pets(source)
-
-validate_pets(pets, args.min_count)
-
-pets = resolve_pet_images(pets)
+    pets = resolve_pet_images(pets)
 
     metadata["count"] = len(pets)
-
     metadata["extracted_at_utc"] = (
         datetime.datetime.now(
             datetime.timezone.utc
