@@ -229,7 +229,125 @@ def extract_pets(wikitext):
 
     return pets
 
+def resolve_pet_images(pets):
+    """
+    Resolve original Fandom image URLs in batches.
 
+    Preserves existing pet information and filenames.
+    Missing images are reported rather than guessed.
+    """
+
+    filenames = sorted({
+        pet["image_file"]
+        for pet in pets
+        if pet.get("image_file")
+    })
+
+    image_urls = {}
+    batch_size = 25
+
+    for start in range(0, len(filenames), batch_size):
+
+        batch = filenames[start:start + batch_size]
+
+        titles = [
+            "File:" + filename.replace("_", " ")
+            for filename in batch
+        ]
+
+        parameters = {
+            "action": "query",
+            "prop": "imageinfo",
+            "iiprop": "url",
+            "titles": "|".join(titles),
+            "format": "json",
+            "formatversion": "2",
+        }
+
+        url = API_URL + "?" + urllib.parse.urlencode(
+            parameters
+        )
+
+        request = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "FAF-Pet-Search/1.0",
+                "Accept": "application/json",
+            },
+        )
+
+        with urllib.request.urlopen(
+            request,
+            timeout=30,
+        ) as response:
+
+            data = json.load(response)
+
+        if "error" in data:
+            raise ValueError(
+                "Fandom image lookup failed: "
+                + str(data["error"])
+            )
+
+        pages = data.get("query", {}).get("pages", [])
+
+        if isinstance(pages, dict):
+            pages = list(pages.values())
+
+        for page in pages:
+
+            info = page.get("imageinfo", [])
+
+            if not info:
+                continue
+
+            image_url = info[0].get("url")
+
+            if not image_url:
+                continue
+
+            title = page.get("title", "")
+
+            if not title.lower().startswith("file:"):
+                continue
+
+            filename = title.split(":", 1)[1]
+
+            key = filename.replace("_", " ").casefold()
+
+            image_urls[key] = image_url
+
+    missing = []
+
+    for pet in pets:
+
+        filename = pet.get("image_file", "")
+
+        key = filename.replace("_", " ").casefold()
+
+        image_url = image_urls.get(key)
+
+        if image_url:
+            pet["image_url"] = image_url
+        else:
+            missing.append(
+                pet["name"] + ": " + filename
+            )
+
+    print(
+        "Images resolved:",
+        len(pets) - len(missing),
+        "of",
+        len(pets),
+    )
+
+    if missing:
+        print("Missing images:")
+
+        for item in missing:
+            print(" -", item)
+
+    return pets
 def validate_pets(pets, minimum=147):
     """Check the extracted records before publishing."""
 
@@ -321,7 +439,9 @@ def main():
 
     pets = extract_pets(source)
 
-    validate_pets(pets, args.min_count)
+validate_pets(pets, args.min_count)
+
+pets = resolve_pet_images(pets)
 
     metadata["count"] = len(pets)
 
