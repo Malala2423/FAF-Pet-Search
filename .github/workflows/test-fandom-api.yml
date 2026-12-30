@@ -1,0 +1,42 @@
+name: Test Fandom API Connection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-fandom-api:
+    name: Retrieve Farm a Fish Pet Index
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get repository files
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check extractor syntax
+        run: python -m py_compile FAF_Pet_Index_Extractor.py
+
+      - name: Retrieve and validate Pet Index
+        run: |
+          python FAF_Pet_Index_Extractor.py \
+            --fetch \
+            --output pets.json \
+            --min-count 147
+
+      - name: Confirm extracted data
+        run: |
+          python -c "import json; d=json.load(open('pets.json')); print('Pet count:',len(d['pets'])); print('Wiki revision:',d['metadata'].get('revision_id'))"
+
+      - name: Save successful test results
+        uses: actions/upload-artifact@v4
+        with:
+          name: faf-pet-index-test
+          path: pets.json
+          retention-days: 7
