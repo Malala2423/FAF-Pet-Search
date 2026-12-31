@@ -1,0 +1,79 @@
+name: Test Phoenix Image Download
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install image validator
+        run: python -m pip install Pillow
+
+      - name: Download and validate Phoenix artwork
+        shell: bash
+        run: |
+          python - <<'PY'
+          import io
+          import json
+          import urllib.parse
+          import urllib.request
+          from pathlib import Path
+          from PIL import Image, ImageStat
+
+          api = 'https://farm-a-fish.fandom.com/api.php'
+          params = {
+              'action': 'query', 'prop': 'imageinfo', 'iiprop': 'url',
+              'titles': 'File:FAF_Pet_Phoenix.png',
+              'format': 'json', 'formatversion': '2'
+          }
+          headers = {'User-Agent': 'FAF-Pet-Search/1.0', 'Accept': 'application/json'}
+          req = urllib.request.Request(api + '?' + urllib.parse.urlencode(params), headers=headers)
+          with urllib.request.urlopen(req, timeout=30) as response:
+              data = json.load(response)
+          pages = data.get('query', {}).get('pages', [])
+          info = pages[0].get('imageinfo', []) if pages else []
+          if not info or not info[0].get('url'):
+              raise RuntimeError('Fandom did not return a Phoenix image URL')
+          url = info[0]['url']
+          print('Image URL host:', urllib.parse.urlparse(url).hostname)
+          req = urllib.request.Request(url, headers={'User-Agent': 'FAF-Pet-Search/1.0'})
+          with urllib.request.urlopen(req, timeout=30) as response:
+              raw = response.read(5_000_001)
+              print('HTTP status:', response.status)
+              print('Content type:', response.headers.get('Content-Type'))
+          if len(raw) > 5_000_000:
+              raise RuntimeError('Image exceeds test size limit')
+          try:
+              with Image.open(io.BytesIO(raw)) as image:
+                  image.load()
+                  print('Decoded format:', image.format, 'dimensions:', image.size)
+                  if image.size != (136, 138):
+                      raise RuntimeError('Not the expected 136x138 Phoenix artwork; possible placeholder')
+                  rgb = image.convert('RGB')
+                  deviations = ImageStat.Stat(rgb).stddev
+                  print('Color deviations:', [round(v, 2) for v in deviations])
+                  if max(deviations) < 25:
+                      raise RuntimeError('Image appears too uniform; possible placeholder')
+                  Path('phoenix-verified.png').parent.mkdir(exist_ok=True)
+                  image.convert('RGBA').save('phoenix-verified.png', 'PNG')
+          except Exception as exc:
+              raise RuntimeError('Phoenix image validation failed: ' + str(exc)) from exc
+          print('SUCCESS: Phoenix image downloaded and validated')
+          PY
+
+      - name: Save verified Phoenix
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-image-test
+          path: phoenix-verified.png
+          retention-days: 7
