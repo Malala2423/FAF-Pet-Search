@@ -5,11 +5,20 @@ on:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   test-fandom-api:
-    name: Retrieve and Build Pet Search
+    name: Retrieve, Build and Publish Pet Search
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
       - name: Get repository files
@@ -38,58 +47,24 @@ jobs:
           import re
           from pathlib import Path
 
-          data = json.loads(
-              Path("pets.json").read_text(encoding="utf-8")
-          )
-
+          data = json.loads(Path("pets.json").read_text(encoding="utf-8"))
           pets = data["pets"]
-
           if len(pets) < 147:
               raise ValueError("Pet count below 147")
 
-          original = Path("index.html").read_text(
-              encoding="utf-8"
-          )
-
+          original = Path("index.html").read_text(encoding="utf-8")
           pattern = r"const PETS\s*=\s*\[.*?\];"
-
-          matches = re.findall(
-              pattern,
-              original,
-              flags=re.DOTALL
-          )
-
+          matches = re.findall(pattern, original, flags=re.DOTALL)
           if len(matches) != 1:
-              raise ValueError(
-                  "Expected exactly one PETS database in index.html"
-              )
+              raise ValueError("Expected exactly one PETS database in index.html")
 
-          replacement = (
-              "const PETS="
-              + json.dumps(pets, ensure_ascii=False)
-                  .replace("</", "<\\/")
-              + ";"
-          )
-
-          updated = re.sub(
-              pattern,
-              lambda match: replacement,
-              original,
-              count=1,
-              flags=re.DOTALL
-          )
-
-          Path("index-updated.html").write_text(
-              updated,
-              encoding="utf-8"
-          )
-
+          replacement = "const PETS=" + json.dumps(pets, ensure_ascii=False).replace("</", "<\/") + ";"
+          updated = re.sub(pattern, lambda match: replacement, original, count=1, flags=re.DOTALL)
+          Path("index-updated.html").write_text(updated, encoding="utf-8")
           print("SUCCESS: Search page rebuilt")
           print("Pet count:", len(pets))
-          print(
-              "Wiki revision:",
-              data["metadata"].get("revision_id")
-          )
+          print("Image URLs:", sum(bool(p.get("image_url")) for p in pets))
+          print("Wiki revision:", data["metadata"].get("revision_id"))
           PY
 
       - name: Save test results
@@ -100,3 +75,21 @@ jobs:
             pets.json
             index-updated.html
           retention-days: 7
+
+      - name: Prepare published site
+        run: |
+          mkdir -p site
+          cp index-updated.html site/index.html
+          touch site/.nojekyll
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
